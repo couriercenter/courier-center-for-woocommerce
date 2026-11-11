@@ -437,6 +437,19 @@ class CC_Settings {
             array( 'label_for' => 'cc_wc_pickup_notify' )
         );
 
+        register_setting( 'cc_wc_settings', 'cc_wc_extra_active_statuses', array(
+            'type'              => 'array',
+            'sanitize_callback' => array( $this, 'sanitize_extra_active_statuses' ),
+            'default'           => array(),
+        ) );
+        add_settings_field(
+            'cc_wc_extra_active_statuses',
+            __( 'Και από αυτές τις καταστάσεις', 'courier-center-woocommerce' ),
+            array( $this, 'extra_active_statuses_field_callback' ),
+            'courier-center',
+            'cc_wc_picked_up_section'
+        );
+
         // ── Διαχειρίσιμες μέθοδοι αποστολής ────────────────────────────────────
         add_settings_section(
             'cc_wc_handled_section',
@@ -1501,6 +1514,44 @@ class CC_Settings {
         echo '<p class="description">Η κατάσταση που παίρνει η παραγγελία μόλις ο courier παραλάβει το δέμα. Αν δεν έχετε κατάσταση «Εστάλη», μπορείτε να τη φτιάξετε με ένα plugin προσαρμοσμένων καταστάσεων παραγγελίας.</p>';
     }
 
+    /** Μόνο καταστάσεις που υπάρχουν και δεν είναι βασικές ή τελικές (CC_Status_Tracker::EXTRA_STATUS_EXCLUDED). */
+    public function sanitize_extra_active_statuses( $value ) {
+        $known = function_exists( 'wc_get_order_statuses' ) ? array_map( function ( $k ) { return preg_replace( '/^wc-/', '', $k ); }, array_keys( wc_get_order_statuses() ) ) : array();
+        $out   = array();
+        foreach ( (array) $value as $s ) {
+            $s = sanitize_key( preg_replace( '/^wc-/', '', (string) $s ) );
+            if ( '' !== $s && in_array( $s, $known, true ) && ! in_array( $s, CC_Status_Tracker::EXTRA_STATUS_EXCLUDED, true ) ) {
+                $out[] = $s;
+            }
+        }
+        return array_values( array_unique( $out ) );
+    }
+
+    public function extra_active_statuses_field_callback() {
+        $value    = CC_Status_Tracker::extra_active_statuses();
+        $statuses = function_exists( 'wc_get_order_statuses' ) ? wc_get_order_statuses() : array();
+        $shown    = 0;
+        echo '<fieldset>';
+        foreach ( $statuses as $key => $label ) {
+            $slug = preg_replace( '/^wc-/', '', $key );
+            if ( in_array( $slug, CC_Status_Tracker::EXTRA_STATUS_EXCLUDED, true ) ) {
+                continue;
+            }
+            $shown++;
+            printf(
+                '<label style="display:block; margin-bottom:4px;"><input type="checkbox" name="cc_wc_extra_active_statuses[]" value="%s" %s> %s</label>',
+                esc_attr( $slug ),
+                checked( in_array( $slug, $value, true ), true, false ),
+                esc_html( $label )
+            );
+        }
+        if ( ! $shown ) {
+            echo '<em>Δεν υπάρχουν άλλες καταστάσεις εκτός από τις βασικές του WooCommerce.</em>';
+        }
+        echo '</fieldset>';
+        echo '<p class="description">Το plugin παρακολουθεί και αλλάζει μόνο παραγγελίες «σε εξέλιξη»: Εκκρεμεί, Σε επεξεργασία, Σε αναμονή. Αν ένας τρόπος πληρωμής ή ένα plugin βάζει τις παραγγελίες σε δική του κατάσταση (π.χ. «Πληρωμένη»), τσεκάρετέ την εδώ: θα ενημερώνονται κι αυτές, θα αλλάζουν με την παραλαβή και θα ολοκληρώνονται με την παράδοση. Κανένα τσεκ = όπως πριν.</p>';
+    }
+
     public function pickup_notify_field_callback( $args ) {
         $value = get_option( $args['label_for'], '1' );
         printf(
@@ -1543,6 +1594,7 @@ class CC_Settings {
             'cc_wc_auto_create_status',
             'cc_wc_pickup_status',
             'cc_wc_pickup_notify',
+            'cc_wc_extra_active_statuses',
             'cc_wc_handled_shipping_methods',
         ), CC_Returns_Settings::option_names() );
     }

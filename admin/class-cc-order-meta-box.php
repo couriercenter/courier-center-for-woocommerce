@@ -605,6 +605,9 @@ class CC_Order_Meta_Box {
                 $boxnow_locker_id     = $order->get_meta( '_boxnow_locker_id' );
                 $boxnow_locker_name   = $order->get_meta( '_boxnow_locker_name' );
                 $boxnow_delivery_mode = $order->get_meta( '_boxnow_delivery_mode' );
+                if ( '' === (string) $boxnow_delivery_mode && empty( $boxnow_locker_id ) && CC_BoxNow_Checkout::is_forced_for_order( $order ) ) {
+                    $boxnow_delivery_mode = 'auto'; // κλειδωμένο BOX NOW στο checkout, η επιλογή δεν έφτασε (1.6.3)
+                }
                 $has_checkout_locker  = ! empty( $boxnow_locker_id );
                 $has_auto_locker      = ( $boxnow_delivery_mode === 'auto' && empty( $boxnow_locker_id ) );
                 ?>
@@ -956,6 +959,7 @@ class CC_Order_Meta_Box {
             $this->apply_locker( $order, $picked_locker );
         }
 
+        CC_BoxNow_Checkout::apply_forced( $order ); // κλειδωμένο BOX NOW χωρίς επιλογή → αυτόματη εύρεση (1.6.3)
         $boxnow       = ( isset( $_POST['boxnow'] ) && $_POST['boxnow'] === '1' )
                         || ! empty( $order->get_meta( '_boxnow_locker_id' ) )
                         || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto';
@@ -1219,6 +1223,7 @@ class CC_Order_Meta_Box {
             return;
         }
 
+        CC_BoxNow_Checkout::apply_forced( $order ); // κλειδωμένο BOX NOW χωρίς επιλογή → αυτόματη εύρεση (1.6.3)
         $boxnow = ! empty( $order->get_meta( '_boxnow_locker_id' ) )
                   || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto';
 
@@ -1639,7 +1644,8 @@ class CC_Order_Meta_Box {
             wp_send_json_error( array( 'message' => 'Order not found' ) );
         }
 
-        $order->delete_meta_data( '_boxnow_delivery_mode' );
+        // «none» κρατά την απόφαση του εμπόρου: το κλειδωμένο BOX NOW δεν το ξαναβάζει (1.6.3)
+        $order->update_meta_data( '_boxnow_delivery_mode', 'none' );
         $order->delete_meta_data( '_boxnow_locker_id' );
         $order->delete_meta_data( '_boxnow_locker_code' );
         $order->delete_meta_data( '_boxnow_locker_name' );

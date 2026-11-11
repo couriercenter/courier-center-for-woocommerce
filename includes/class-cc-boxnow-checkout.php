@@ -269,6 +269,45 @@ class CC_BoxNow_Checkout {
         $order->save();
     }
 
+    /**
+     * BOX NOW ενεργό με «τσεκαρισμένο & κλειδωμένο» (cc_wc_boxnow_default_selected) και μέθοδος αποστολής
+     * της παραγγελίας από τις μεθόδους BOX NOW: ο πελάτης δεν μπορούσε να ξετσεκάρει το BOX NOW, άρα η
+     * παραγγελία ΕΙΝΑΙ BOX NOW ακόμα κι αν η επιλογή δεν έφτασε σε αυτή (1.6.3). Όχι όταν ο έμπορος
+     * αφαίρεσε το BOX NOW (_boxnow_delivery_mode «none»).
+     */
+    public static function is_forced_for_order( $order ) {
+        if ( ! $order instanceof WC_Order
+             || get_option( 'cc_wc_boxnow_enabled', '0' ) !== '1'
+             || get_option( 'cc_wc_boxnow_default_selected', '0' ) !== '1'
+             || $order->get_meta( '_boxnow_delivery_mode' ) === 'none' ) {
+            return false;
+        }
+        $methods = array_map( 'absint', (array) get_option( 'cc_wc_boxnow_shipping_methods', array() ) );
+        return $methods && array_intersect( CC_Shipment_Builder::order_shipping_instance_ids( $order ), $methods );
+    }
+
+    /** Η παραγγελία είναι BOX NOW: locker ή «Αυτόματη εύρεση» από το checkout, ή κλειδωμένο BOX NOW. */
+    public static function order_is_boxnow( $order ) {
+        return ! empty( $order->get_meta( '_boxnow_locker_id' ) )
+            || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto'
+            || self::is_forced_for_order( $order );
+    }
+
+    /**
+     * Κλειδωμένο BOX NOW χωρίς επιλογή στην παραγγελία → «Αυτόματη εύρεση» (μόνο στο αντικείμενο· το save
+     * το κάνει όποιος καλεί, μαζί με το voucher). Αν ο πελάτης διάλεξε locker, μένει αυτό.
+     *
+     * @return bool true αν γράφτηκε το «auto»
+     */
+    public static function apply_forced( $order ) {
+        if ( empty( $order->get_meta( '_boxnow_locker_id' ) ) && '' === (string) $order->get_meta( '_boxnow_delivery_mode' )
+             && self::is_forced_for_order( $order ) ) {
+            $order->update_meta_data( '_boxnow_delivery_mode', 'auto' );
+            return true;
+        }
+        return false;
+    }
+
     // Backward compat — δεν χρησιμοποιούνται πλέον
     public function get_boxnow_method_ids() { return array(); }
     public function is_boxnow_method_selected() { return false; }

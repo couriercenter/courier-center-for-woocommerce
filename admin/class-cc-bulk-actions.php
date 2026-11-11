@@ -104,7 +104,7 @@ class CC_Bulk_Actions {
                 // Χωρίς voucher: η επιλογή του πελάτη (BOX NOW ή πόρτα), μόνο για μεθόδους του plugin
                 if ( ! CC_Shipment_Builder::is_handled_order( $order ) ) {
                     echo '<span style="color:#999;">—</span>';
-                } elseif ( ! empty( $order->get_meta( '_boxnow_locker_id' ) ) || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto' ) {
+                } elseif ( CC_BoxNow_Checkout::order_is_boxnow( $order ) ) {
                     echo '<span class="cc-col-badge cc-col-pending" title="Χωρίς voucher ακόμα">📦 BOX NOW</span>';
                 } else {
                     echo '<span class="cc-col-badge cc-col-pending" title="Χωρίς voucher ακόμα">🚚 Κανονική</span>';
@@ -558,6 +558,7 @@ class CC_Bulk_Actions {
             $check = $builder->validate_order();
             if ( is_wp_error( $check ) ) { $failed++; $errors[] = "#$order_id: " . $check->get_error_message(); continue; }
 
+            CC_BoxNow_Checkout::apply_forced( $order ); // κλειδωμένο BOX NOW χωρίς επιλογή → αυτόματη εύρεση (1.6.3)
             $is_boxnow_order = ! empty( $order->get_meta( '_boxnow_locker_id' ) )
                                || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto';
             $payload = $builder->build_payload( 'next_day', $is_boxnow_order );

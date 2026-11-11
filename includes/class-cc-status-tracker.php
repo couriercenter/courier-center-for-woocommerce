@@ -183,10 +183,10 @@ class CC_Status_Tracker {
      */
     private function get_active_shipment_orders() {
         // Use wc_get_orders for HPOS compatibility
-        $statuses = array( 'wc-processing', 'wc-on-hold', 'wc-pending', 'wc-completed' );
-        if ( '' !== self::pickup_status() ) {
-            // η «σε παραλαβή» (π.χ. «Εστάλη»): η παρακολούθηση συνεχίζει μέχρι την παράδοση
-            $statuses[] = 'wc-' . self::pickup_status();
+        // ενεργές (μαζί με τη «σε παραλαβή» και τις επιπλέον της ρύθμισης) + ολοκληρωμένες
+        $statuses = array( 'wc-completed' );
+        foreach ( self::active_statuses() as $slug ) {
+            $statuses[] = 'wc-' . $slug;
         }
         $args = array(
             'limit'      => 200,
@@ -299,12 +299,8 @@ class CC_Status_Tracker {
         // Auto-complete order if delivered — μόνο από ενεργές καταστάσεις, ώστε να
         // μην αναιρείται ακύρωση ή επιστροφή χρημάτων που έκανε ο έμπορος. Η κατάσταση
         // «σε παραλαβή» (π.χ. ένα «Εστάλη» άλλου plugin) μετράει κι αυτή ως ενεργή.
-        $active = array( 'processing', 'on-hold', 'pending' );
-        if ( ! in_array( self::pickup_status(), array( '', 'completed' ), true ) ) {
-            $active[] = self::pickup_status();
-        }
         if ( in_array( $status_code, array( '29', '87' ), true )
-             && in_array( $order->get_status(), $active, true ) ) {
+             && in_array( $order->get_status(), self::active_statuses(), true ) ) {
 
             if ( ! $changed ) {
                 // Η παράδοση είχε ήδη καταγραφεί (παραγγελία που είχε μείνει πίσω) —
@@ -318,6 +314,40 @@ class CC_Status_Tracker {
                 : '🚚 Αυτόματη ολοκλήρωση - Η αποστολή παραδόθηκε.';
             $order->update_status( 'completed', $completed_note );
         }
+    }
+
+    /** Καταστάσεις που δεν μπαίνουν στις «επιπλέον ενεργές»: οι βασικές ενεργές υπάρχουν ήδη, οι υπόλοιπες είναι τελικές. */
+    const EXTRA_STATUS_EXCLUDED = array( 'pending', 'processing', 'on-hold', 'completed', 'cancelled', 'refunded', 'failed', 'checkout-draft' );
+
+    /**
+     * Επιπλέον καταστάσεις «σε εξέλιξη» της ρύθμισης «Και από αυτές τις καταστάσεις» (1.6.3), π.χ. μια
+     * «Πληρωμένη» που βάζει ένας τρόπος πληρωμής: παρακολουθούνται, αλλάζουν στην παραλαβή, ολοκληρώνονται.
+     *
+     * @return string[] slugs χωρίς το «wc-»
+     */
+    public static function extra_active_statuses() {
+        $out = array();
+        foreach ( (array) get_option( 'cc_wc_extra_active_statuses', array() ) as $s ) {
+            $s = sanitize_key( preg_replace( '/^wc-/', '', (string) $s ) );
+            if ( '' !== $s && ! in_array( $s, self::EXTRA_STATUS_EXCLUDED, true ) ) {
+                $out[] = $s;
+            }
+        }
+        return array_values( array_unique( $out ) );
+    }
+
+    /**
+     * Οι «ενεργές» καταστάσεις: εκκρεμεί / σε επεξεργασία / σε αναμονή, η «σε παραλαβή» (εκτός αν είναι το
+     * «Ολοκληρώθηκε») και οι επιπλέον της ρύθμισης. Μόνο από αυτές αλλάζει ή ολοκληρώνεται μια παραγγελία.
+     *
+     * @return string[]
+     */
+    public static function active_statuses() {
+        $active = array( 'processing', 'on-hold', 'pending' );
+        if ( ! in_array( self::pickup_status(), array( '', 'completed' ), true ) ) {
+            $active[] = self::pickup_status();
+        }
+        return array_values( array_unique( array_merge( $active, self::extra_active_statuses() ) ) );
     }
 
     /**
@@ -379,7 +409,7 @@ class CC_Status_Tracker {
         $order->update_meta_data( '_cc_picked_up_at', current_time( 'mysql' ) );
         $order->save();
         if ( in_array( $status_code, array( '29', '87' ), true )
-             || ! in_array( $order->get_status(), array( 'processing', 'on-hold', 'pending' ), true )
+             || ! in_array( $order->get_status(), self::active_statuses(), true )
              || $order->get_status() === $pickup ) {
             return false;
         }
