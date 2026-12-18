@@ -994,6 +994,11 @@ class CC_Order_Meta_Box {
             wp_send_json_error( array( 'message' => $order_check->get_error_message() ) );
         }
 
+        $options_check = $builder->validate_options( $service_type, $boxnow ); // εξωτερικό: χωρίς BOX NOW / αυθημερόν
+        if ( is_wp_error( $options_check ) ) {
+            wp_send_json_error( array( 'message' => $options_check->get_error_message() ) );
+        }
+
         // BOX NOW δεν δέχεται αντικαταβολή
         if ( $boxnow && $order->get_payment_method() === 'cod' ) {
             wp_send_json_error( array(
@@ -1253,6 +1258,12 @@ class CC_Order_Meta_Box {
         $order_check = $builder->validate_order();
         if ( is_wp_error( $order_check ) ) {
             $order->add_order_note( '⚠️ Αυτόματη δημιουργία voucher παραλείφθηκε: ' . $order_check->get_error_message() );
+            return;
+        }
+
+        $options_check = $builder->validate_options( $service_type, $boxnow );
+        if ( is_wp_error( $options_check ) ) {
+            $order->add_order_note( '⚠️ Αυτόματη δημιουργία voucher παραλείφθηκε: ' . $options_check->get_error_message() );
             return;
         }
 

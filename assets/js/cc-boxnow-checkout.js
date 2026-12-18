@@ -206,11 +206,30 @@
         return ids;
     }
 
+    // Χώρα παράδοσης (1.6.4): το BOX NOW (ελληνικός χάρτης/lockers) μόνο για Ελλάδα. Κενό = άγνωστη ακόμα → Ελλάδα.
+    function getDestinationCountry() {
+        var country = '';
+        if ( isBlockCheckout ) {
+            if ( typeof wp !== 'undefined' && wp.data && wp.data.select ) {
+                var cartStore = wp.data.select( 'wc/store/cart' );
+                var customer  = ( cartStore && cartStore.getCustomerData ) ? cartStore.getCustomerData() : null;
+                if ( customer ) {
+                    country = ( customer.shippingAddress && customer.shippingAddress.country )
+                        || ( customer.billingAddress && customer.billingAddress.country ) || '';
+                }
+            }
+        } else {
+            var shipElsewhere = $( '#ship-to-different-address-checkbox' ).is( ':checked' );
+            country = ( shipElsewhere && $( '#shipping_country' ).val() ) || $( '#billing_country' ).val() || '';
+        }
+        return String( country || 'GR' ).toUpperCase();
+    }
+
     function updateBoxNowVisibility() {
         if ( ! allowedShippingIds.length ) return;
 
         var selectedIds = isBlockCheckout ? getBlockSelectedInstanceIds() : getClassicSelectedInstanceIds();
-        var match = selectedIds.some( function ( id ) {
+        var match = getDestinationCountry() === 'GR' && selectedIds.some( function ( id ) {
             return allowedShippingIds.indexOf( id ) !== -1;
         } );
 
@@ -277,6 +296,7 @@
             } else {
                 $( document.body ).on( 'updated_checkout', updateBoxNowVisibility );
                 $( document ).on( 'change', 'input[name^="shipping_method"]', updateBoxNowVisibility );
+                $( document ).on( 'change', '#billing_country, #shipping_country, #ship-to-different-address-checkbox', updateBoxNowVisibility );
             }
         }
 

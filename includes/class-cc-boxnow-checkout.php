@@ -190,6 +190,11 @@ class CC_BoxNow_Checkout {
         if ( ! WC()->session ) return;
         $data = WC()->session->get( 'cc_boxnow_selection' );
         if ( empty( $data ) || empty( $data['selected'] ) ) return;
+        // Αποστολή εξωτερικού: το BOX NOW δεν προσφέρεται (η JS το κρύβει· εδώ για σιγουριά)
+        if ( 'GR' !== CC_Shipment_Builder::destination_country( $order ) ) {
+            WC()->session->set( 'cc_boxnow_selection', null );
+            return;
+        }
 
         $can_throw = class_exists( '\Automattic\WooCommerce\StoreApi\Exceptions\RouteException' );
 
@@ -226,8 +231,16 @@ class CC_BoxNow_Checkout {
         WC()->session->set( 'cc_boxnow_selection', null );
     }
 
+    /** Η χώρα παράδοσης από τη φόρμα του κλασικού checkout (shipping αν «αποστολή σε άλλη διεύθυνση»). */
+    private function posted_country() {
+        $key     = ! empty( $_POST['ship_to_different_address'] ) && ! empty( $_POST['shipping_country'] ) ? 'shipping_country' : 'billing_country';
+        $country = isset( $_POST[ $key ] ) ? strtoupper( sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) ) : '';
+        return '' !== $country ? $country : 'GR';
+    }
+
     public function validate_locker_selection() {
         if ( empty( $_POST['cc_boxnow_selected'] ) ) return;
+        if ( 'GR' !== $this->posted_country() ) return; // εξωτερικό: το BOX NOW αγνοείται (save_locker_meta)
 
         if ( ! isset( $_POST['_cc_boxnow_nonce'] ) ||
              ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_cc_boxnow_nonce'] ) ), 'cc_boxnow_locker_nonce' ) ) {
@@ -257,6 +270,7 @@ class CC_BoxNow_Checkout {
 
         $order = wc_get_order( $order_id );
         if ( ! $order ) return;
+        if ( 'GR' !== CC_Shipment_Builder::destination_country( $order ) ) return; // BOX NOW μόνο Ελλάδα (1.6.4)
 
         $order->update_meta_data( '_boxnow_delivery_mode', $delivery_mode );
 
@@ -279,7 +293,8 @@ class CC_BoxNow_Checkout {
         if ( ! $order instanceof WC_Order
              || get_option( 'cc_wc_boxnow_enabled', '0' ) !== '1'
              || get_option( 'cc_wc_boxnow_default_selected', '0' ) !== '1'
-             || $order->get_meta( '_boxnow_delivery_mode' ) === 'none' ) {
+             || $order->get_meta( '_boxnow_delivery_mode' ) === 'none'
+             || 'GR' !== CC_Shipment_Builder::destination_country( $order ) ) { // BOX NOW μόνο Ελλάδα (1.6.4)
             return false;
         }
         $methods = array_map( 'absint', (array) get_option( 'cc_wc_boxnow_shipping_methods', array() ) );

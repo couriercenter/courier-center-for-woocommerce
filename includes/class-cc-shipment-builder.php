@@ -341,8 +341,10 @@ class CC_Shipment_Builder {
      * @return string
      */
     public function get_consignee_address_preview() {
-        $c = $this->get_consignee_fields();
-        return trim( $c['address'] . ', ' . $c['city'] . ' ' . $c['postcode'], ', ' );
+        $c       = $this->get_consignee_fields();
+        $preview = trim( $c['address'] . ', ' . $c['city'] . ' ' . $c['postcode'], ', ' );
+        // Εξωτερικό: φαίνεται και η χώρα, ώστε ο έμπορος να το δει πριν το voucher
+        return 'GR' === $c['country'] ? $preview : $preview . ', ' . $this->get_country_name( $c['country'] );
     }
 
     /**
@@ -373,9 +375,14 @@ class CC_Shipment_Builder {
             return new WP_Error( 'missing_consignee_phone', 'Λείπει το τηλέφωνο παραλήπτη.' );
         }
 
-        // Έλεγχος ΤΚ — πρέπει να είναι 5 ψηφία
-        if ( ! preg_match( '/^\d{5}$/', $postcode ) ) {
-            return new WP_Error( 'invalid_postcode', 'Μη έγκυρος ΤΚ παραλήπτη. Πρέπει να είναι 5 ψηφία (π.χ. 12241).' );
+        // Έλεγχος ΤΚ — Ελλάδα: 5 ψηφία· εξωτερικό: κάθε χώρα έχει δική της μορφή
+        // (Κύπρος 1065, Αγγλία SW1A 2AA, Πορτογαλία 1000-001), άρα μόνο γράμματα/ψηφία/κενό/παύλα.
+        if ( 'GR' === $c['country'] ) {
+            if ( ! preg_match( '/^\d{5}$/', $postcode ) ) {
+                return new WP_Error( 'invalid_postcode', 'Μη έγκυρος ΤΚ παραλήπτη. Πρέπει να είναι 5 ψηφία (π.χ. 12241).' );
+            }
+        } elseif ( ! preg_match( '/^[A-Za-z0-9][A-Za-z0-9 \-]{1,11}$/', $postcode ) ) {
+            return new WP_Error( 'invalid_postcode', 'Μη έγκυρος ΤΚ παραλήπτη για ' . $this->get_country_name( $c['country'] ) . '.' );
         }
 
         // Έλεγχος βάρους — max 30kg ανά τεμάχιο
@@ -423,6 +430,43 @@ class CC_Shipment_Builder {
     }
 
     /**
+     * Επιλογές voucher που ισχύουν μόνο εντός Ελλάδας (1.6.4).
+     *
+     * BOX NOW: ο χάρτης και η σύνδεση με το API είναι του ελληνικού BOX NOW — το BOX NOW Κύπρου
+     * εκκρεμεί. Αυθημερόν: μόνο εσωτερικού.
+     *
+     * @param string $service_type 'next_day' | 'same_day_3h' | 'same_day_5h'
+     * @param bool   $boxnow
+     * @return true|WP_Error
+     */
+    public function validate_options( $service_type, $boxnow ) {
+        $country = $this->get_consignee_fields()['country'];
+        if ( 'GR' === $country ) {
+            return true;
+        }
+        if ( $boxnow ) {
+            return new WP_Error(
+                'boxnow_international',
+                sprintf(
+                    'Το BOX NOW δεν είναι διαθέσιμο για αποστολές εξωτερικού (%s). Πατήστε «Αφαίρεση επιλογής BOX NOW» και δημιουργήστε κανονικό voucher.',
+                    $this->get_country_name( $country )
+                )
+            );
+        }
+        if ( 'next_day' !== $service_type ) {
+            return new WP_Error( 'same_day_international', 'Η αυθημερόν παράδοση ισχύει μόνο εντός Ελλάδας.' );
+        }
+        return true;
+    }
+
+    /**
+     * Η χώρα παράδοσης μιας παραγγελίας (ISO κωδικός, π.χ. GR, CY) — ίδια λογική με τον παραλήπτη του voucher.
+     */
+    public static function destination_country( WC_Order $order ) {
+        return ( new self( $order, array( 'billing_account' => '' ) ) )->get_consignee_fields()['country'];
+    }
+
+    /**
      * Build the full payload for /api/Shipment
      *
      * @param string $service_type 'next_day' | 'same_day_3h' | 'same_day_5h'
@@ -430,7 +474,11 @@ class CC_Shipment_Builder {
      * @return array
      */
      public function build_payload( $service_type = 'next_day', $boxnow = false, $return_option = 'none' ) {
-        if ( $service_type === 'next_day' && ! empty( $this->settings['shipper_station'] ) ) {
+        // Ο πίνακας ΕΝΤΟΣ/ΕΚΤΟΣ ΠΟΛΗΣ είναι ελληνικοί ΤΚ: ένας ξένος ΤΚ μπορεί να συμπίπτει
+        // (Βερολίνο 10557 = Αθήνα 105 57). Εξωτερικό → 211· τη δρομολόγηση (π.χ. DHL) την κάνει το API.
+        if ( 'GR' !== $this->get_consignee_fields()['country'] ) {
+            $basic_service = '211';
+        } elseif ( $service_type === 'next_day' && ! empty( $this->settings['shipper_station'] ) ) {
             $result        = CC_City_Scope::resolve_next_day_service(
                 $this->settings['shipper_station'],
                 $this->get_consignee_fields()['postcode']
@@ -655,11 +703,11 @@ class CC_Shipment_Builder {
     }
 
     /**
-     * Returns the full uppercase country name for a given ISO 3166-1 alpha-2 code.
+     * Το όνομα χώρας (γλώσσα του site) για ISO κωδικό, για μηνύματα και προεπισκόπηση.
      */
     private function get_country_name( $code ) {
-        $countries = WC()->countries->get_countries();
-        return strtoupper( $countries[ $code ] ?? $code );
+        $countries = ( WC()->countries ) ? WC()->countries->get_countries() : array();
+        return html_entity_decode( $countries[ $code ] ?? $code, ENT_QUOTES, 'UTF-8' );
     }
 
     /**

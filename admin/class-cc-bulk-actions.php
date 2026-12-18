@@ -561,6 +561,8 @@ class CC_Bulk_Actions {
             CC_BoxNow_Checkout::apply_forced( $order ); // κλειδωμένο BOX NOW χωρίς επιλογή → αυτόματη εύρεση (1.6.3)
             $is_boxnow_order = ! empty( $order->get_meta( '_boxnow_locker_id' ) )
                                || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto';
+            $check = $builder->validate_options( 'next_day', $is_boxnow_order );
+            if ( is_wp_error( $check ) ) { $failed++; $errors[] = "#$order_id: " . $check->get_error_message(); continue; }
             $payload = $builder->build_payload( 'next_day', $is_boxnow_order );
             $result  = $api->create_shipment( $payload );
 
