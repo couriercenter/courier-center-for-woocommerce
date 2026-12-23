@@ -430,21 +430,34 @@ class CC_Shipment_Builder {
     }
 
     /**
-     * Επιλογές voucher που ισχύουν μόνο εντός Ελλάδας (1.6.4).
+     * Επιλογές voucher ανά χώρα παράδοσης.
      *
-     * BOX NOW: ο χάρτης και η σύνδεση με το API είναι του ελληνικού BOX NOW — το BOX NOW Κύπρου
-     * εκκρεμεί. Αυθημερόν: μόνο εσωτερικού.
+     * BOX NOW: Ελλάδα και Κύπρος (Κύπρος μόνο με locker από τον χάρτη και κυπριακό κινητό).
+     * Αυθημερόν και παραλαβή από κατάστημα: μόνο εντός Ελλάδας.
      *
      * @param string $service_type 'next_day' | 'same_day_3h' | 'same_day_5h'
      * @param bool   $boxnow
+     * @param bool   $at_station   Παραλαβή από κατάστημα Courier Center
      * @return true|WP_Error
      */
-    public function validate_options( $service_type, $boxnow ) {
+    public function validate_options( $service_type, $boxnow, $at_station = false ) {
         $country = $this->get_consignee_fields()['country'];
+        if ( $boxnow && $at_station ) {
+            return new WP_Error( 'boxnow_station', 'Διαλέξτε ένα από τα δύο: BOX NOW Locker ή παραλαβή από κατάστημα.' );
+        }
+        if ( $boxnow && self::is_boxnow_country( $country ) ) {
+            $boxnow_check = $this->validate_boxnow_locker( $country );
+            if ( is_wp_error( $boxnow_check ) ) {
+                return $boxnow_check;
+            }
+        }
         if ( 'GR' === $country ) {
             return true;
         }
-        if ( $boxnow ) {
+        if ( $at_station ) {
+            return new WP_Error( 'station_international', 'Η παραλαβή από κατάστημα Courier Center ισχύει μόνο εντός Ελλάδας.' );
+        }
+        if ( $boxnow && ! self::is_boxnow_country( $country ) ) {
             return new WP_Error(
                 'boxnow_international',
                 sprintf(
@@ -455,6 +468,48 @@ class CC_Shipment_Builder {
         }
         if ( 'next_day' !== $service_type ) {
             return new WP_Error( 'same_day_international', 'Η αυθημερόν παράδοση ισχύει μόνο εντός Ελλάδας.' );
+        }
+        return true;
+    }
+
+    /** Χώρες με BOX NOW lockers που δέχεται το API. */
+    const BOXNOW_COUNTRIES = array( 'GR', 'CY' );
+
+    public static function is_boxnow_country( $country ) {
+        return in_array( (string) $country, self::BOXNOW_COUNTRIES, true );
+    }
+
+    /**
+     * Κυπριακό κινητό στη μορφή που θέλει το API (35799123456), ή '' αν δεν είναι.
+     */
+    public static function cyprus_mobile( $phone ) {
+        $digits = preg_replace( '/\D+/', '', (string) $phone );
+        $digits = preg_replace( '/^00/', '', $digits );
+        if ( 11 === strlen( $digits ) && 0 === strpos( $digits, '357' ) ) {
+            $digits = substr( $digits, 3 );
+        }
+        return preg_match( '/^9\d{7}$/', $digits ) ? '357' . $digits : '';
+    }
+
+    /** Το locker πρέπει να είναι της χώρας παράδοσης· η Κύπρος θέλει πάντα locker και κυπριακό κινητό. */
+    private function validate_boxnow_locker( $country ) {
+        $locker_id = (string) $this->order->get_meta( '_boxnow_locker_id' );
+        // Παραγγελίες πριν την 1.7.0 δεν έχουν χώρα locker: τότε υπήρχε μόνο ο ελληνικός χάρτης
+        $locker_country = (string) $this->order->get_meta( '_boxnow_locker_country' ) ?: 'GR';
+
+        if ( '' !== $locker_id && $locker_country !== $country ) {
+            return new WP_Error(
+                'boxnow_locker_country',
+                sprintf( 'Το BOX NOW locker της παραγγελίας δεν είναι στη χώρα παράδοσης (%s). Διαλέξτε ξανά locker από τον χάρτη.', $this->get_country_name( $country ) )
+            );
+        }
+        if ( 'CY' === $country ) {
+            if ( '' === $locker_id ) {
+                return new WP_Error( 'boxnow_cyprus_locker', 'Για BOX NOW στην Κύπρο διαλέξτε locker από τον χάρτη. Η «Αυτόματη εύρεση» ισχύει μόνο για Ελλάδα.' );
+            }
+            if ( '' === self::cyprus_mobile( $this->get_consignee_fields()['phone'] ) ) {
+                return new WP_Error( 'boxnow_cyprus_mobile', 'Για BOX NOW στην Κύπρο χρειάζεται κυπριακό κινητό παραλήπτη (π.χ. 99123456).' );
+            }
         }
         return true;
     }
@@ -471,9 +526,11 @@ class CC_Shipment_Builder {
      *
      * @param string $service_type 'next_day' | 'same_day_3h' | 'same_day_5h'
      * @param bool   $boxnow       Whether to use BOX NOW Find Locker
+     * @param string $return_option 'none' | 'optional' | 'mandatory'
+     * @param bool   $at_station   Παραλαβή από κατάστημα Courier Center (το API βρίσκει το κατάστημα από τον ΤΚ)
      * @return array
      */
-     public function build_payload( $service_type = 'next_day', $boxnow = false, $return_option = 'none' ) {
+     public function build_payload( $service_type = 'next_day', $boxnow = false, $return_option = 'none', $at_station = false ) {
         // Ο πίνακας ΕΝΤΟΣ/ΕΚΤΟΣ ΠΟΛΗΣ είναι ελληνικοί ΤΚ: ένας ξένος ΤΚ μπορεί να συμπίπτει
         // (Βερολίνο 10557 = Αθήνα 105 57). Εξωτερικό → 211· τη δρομολόγηση (π.χ. DHL) την κάνει το API.
         if ( 'GR' !== $this->get_consignee_fields()['country'] ) {
@@ -549,6 +606,12 @@ class CC_Shipment_Builder {
                     'Prefix' => 'BOXNOW',
                 );
             }
+
+            if ( 'CY' === $payload['Consignee']['Country'] ) {
+                $payload['Consignee']['Mobile1'] = self::cyprus_mobile( $payload['Consignee']['Mobile1'] ) ?: $payload['Consignee']['Mobile1'];
+            }
+        } elseif ( $at_station ) {
+            $payload['IsDeliveryAtStation'] = true;
         }
 
         // Add return AWB options

@@ -116,7 +116,7 @@ class CC_Order_Meta_Box {
                 var bnPick = \$form.find('[name=boxnow]').is(':checked') && \$form.find('[name=cc_bn_mode]:checked').val() === 'pick';
                 \$status.html('').removeClass('cc-error cc-success');
                 if ( bnPick && ! \$form.find('[name=locker_id]').val() ) {
-                    \$status.addClass('cc-error').html('❌ Επιλέξτε locker από τον χάρτη ή «Αυτόματη εύρεση».');
+                    \$status.addClass('cc-error').html(ccOrderAjax.bnCountry === 'CY' ? '❌ Επιλέξτε locker από τον χάρτη.' : '❌ Επιλέξτε locker από τον χάρτη ή «Αυτόματη εύρεση».');
                     return;
                 }
 
@@ -133,6 +133,8 @@ class CC_Order_Meta_Box {
                         boxnow: \$form.find('[name=boxnow]').is(':checked') ? '1' : '0',
                         locker_id: bnPick ? \$form.find('[name=locker_id]').val() : '',
                         locker_name: bnPick ? \$form.find('[name=locker_name]').val() : '',
+                        locker_country: ccOrderAjax.bnCountry,
+                        at_station: \$form.find('[name=at_station]').is(':checked') ? '1' : '0',
                         return_option: \$form.find('[name=return_option]:checked').val() || 'none',
                         parcel_count: \$('#cc-multi-parcel').is(':checked') ? parseInt(\$('#cc-parcel-count').val()) : 1,
                         pickup_point: \$form.find('[name=pickup_point]').val() || '',
@@ -303,10 +305,10 @@ class CC_Order_Meta_Box {
             function ccBnOpen(handlers) {
                 bnHandlers = handlers;
                 \$('#boxnowmap').replaceWith('<div id=\"boxnowmap\"></div>');
-                \$('script[src*=\"widget-cdn.boxnow.gr\"]').remove();
+                \$('script[src*=\"widget-cdn.boxnow.\"]').remove();
                 \$('#cc-bn-admin-overlay').addClass('cc-open');
                 var s = document.createElement('script');
-                s.src = 'https://widget-cdn.boxnow.gr/map-widget/client/v5.js';
+                s.src = 'https://widget-cdn.boxnow.' + (ccOrderAjax.bnCountry === 'CY' ? 'cy' : 'gr') + '/map-widget/client/v5.js';
                 s.onload = function() {
                     var btn = document.querySelector('#cc-bn-admin-overlay .boxnow-map-widget-button');
                     if (btn) { btn.click(); }
@@ -342,6 +344,7 @@ class CC_Order_Meta_Box {
                     select: function(locker) { ccBnPicked(locker); },
                     cancel: function() {
                         if ( ! \$('#cc-create-voucher-form [name=locker_id]').val() ) {
+                            \$('#cc-create-voucher-form [name=cc_bn_mode][value=pick]').prop('checked', false);
                             \$('#cc-create-voucher-form [name=cc_bn_mode][value=auto]').prop('checked', true);
                         }
                     }
@@ -350,6 +353,14 @@ class CC_Order_Meta_Box {
 
             \$(document).on('change', '#cc-create-voucher-form input[type=checkbox][name=boxnow]', function() {
                 \$('#cc-bn-mode-wrap').toggle(\$(this).is(':checked'));
+                if (\$(this).is(':checked')) { \$('#cc-create-voucher-form [name=at_station]').prop('checked', false); }
+            });
+            // Παραλαβή από κατάστημα ή BOX NOW: ένα από τα δύο
+            \$(document).on('change', '#cc-create-voucher-form [name=at_station]', function() {
+                if (\$(this).is(':checked')) {
+                    \$('#cc-create-voucher-form input[type=checkbox][name=boxnow]').prop('checked', false);
+                    \$('#cc-bn-mode-wrap').hide();
+                }
             });
             \$(document).on('change', '#cc-create-voucher-form [name=cc_bn_mode]', function() {
                 if (\$(this).val() === 'pick') {
@@ -373,7 +384,8 @@ class CC_Order_Meta_Box {
                         nonce: ccOrderAjax.nonce,
                         order_id: \$button.data('order-id'),
                         locker_id: locker.id,
-                        locker_name: locker.name
+                        locker_name: locker.name,
+                        locker_country: ccOrderAjax.bnCountry
                     }).done(function(response) {
                         if (response.success) {
                             \$status.addClass('cc-success').html('✅ ' + response.data.message);
@@ -398,7 +410,15 @@ class CC_Order_Meta_Box {
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
             'nonce'   => wp_create_nonce( 'cc_create_voucher_nonce' ),
             'bnPartnerId' => 10853,
+            'bnCountry'   => $this->screen_boxnow_country(),
         ) );
+    }
+
+    /** Η χώρα του χάρτη BOX NOW για την παραγγελία της οθόνης (CY μόνο για παράδοση Κύπρου). */
+    private function screen_boxnow_country() {
+        $order_id = isset( $_GET['id'] ) ? absint( $_GET['id'] ) : ( isset( $_GET['post'] ) ? absint( $_GET['post'] ) : 0 );
+        $order    = $order_id ? wc_get_order( $order_id ) : false;
+        return ( $order instanceof WC_Order && 'CY' === CC_Shipment_Builder::destination_country( $order ) ) ? 'CY' : 'GR';
     }
 
     /**
@@ -551,6 +571,9 @@ class CC_Order_Meta_Box {
                             <span style="font-size:12px;"><?php echo esc_html( $display_locker_name ?: $display_locker_id ); ?></span>
                         </div>
                     <?php endif; ?>
+                    <?php if ( CC_Station_Checkout::order_wants( $order ) && $order->get_meta( '_cc_boxnow' ) !== '1' ) : ?>
+                        <p><strong>🏪 Παραλαβή από κατάστημα Courier Center</strong></p>
+                    <?php endif; ?>
 
                     <?php if ( ! empty( $return_awb ) ) : ?>
                         <div style="margin-top: 10px; padding-top: 10px; border-top: 1px dashed #b8d4b8;">
@@ -610,6 +633,7 @@ class CC_Order_Meta_Box {
                 }
                 $has_checkout_locker  = ! empty( $boxnow_locker_id );
                 $has_auto_locker      = ( $boxnow_delivery_mode === 'auto' && empty( $boxnow_locker_id ) );
+                $delivery_country     = CC_Shipment_Builder::destination_country( $order );
                 ?>
 
                 <?php if ( $has_checkout_locker ) : ?>
@@ -658,10 +682,17 @@ class CC_Order_Meta_Box {
                      ═══════════════════════════════════════════════════════════ -->
 
                 <div style="background:#fff8e1; border:1px solid #ffc107; border-radius:4px; padding:10px 12px; margin-bottom:12px;">
+                    <?php if ( 'CY' === $delivery_country ) : ?>
+                    <strong>📦 BOX NOW Κύπρου — λείπει το locker</strong><br>
+                    <span style="font-size:12px; color:#7a6000; display:block; margin-top:4px;">
+                        Διαλέξτε locker από τον χάρτη πριν δημιουργήσετε το voucher.
+                    </span>
+                    <?php else : ?>
                     <strong>📦 BOX NOW — Αυτόματη εύρεση Locker</strong><br>
                     <span style="font-size:12px; color:#7a6000; display:block; margin-top:4px;">
                         Ο πελάτης επέλεξε αυτόματη παράδοση στο κοντινότερο διαθέσιμο BOX NOW Locker.
                     </span>
+                    <?php endif; ?>
                 </div>
 
                 <button type="button" id="cc-change-locker-btn" class="button button-secondary"
@@ -760,15 +791,17 @@ class CC_Order_Meta_Box {
                         <input type="checkbox" name="boxnow" value="1">
                         <strong>📦 BOX NOW Locker</strong>
                         <br>
-                        <small style="color: #666;">Αυτόματη αναζήτηση ή επιλογή από χάρτη</small>
+                        <small style="color: #666;"><?php echo 'CY' === $delivery_country ? 'Κύπρος: επιλογή από χάρτη και κυπριακό κινητό' : 'Αυτόματη αναζήτηση ή επιλογή από χάρτη'; ?></small>
                     </label>
 
                     <div id="cc-bn-mode-wrap" class="cc-return-options" style="display:none; margin-top:-6px;">
+                        <?php if ( 'CY' !== $delivery_country ) : ?>
                         <label class="cc-radio-label">
                             <input type="radio" name="cc_bn_mode" value="auto" checked>
                             <span><strong>Αυτόματη εύρεση</strong></span>
                             <br><small>Κοντινότερο locker σε ακτίνα 1.5km</small>
                         </label>
+                        <?php endif; ?>
                         <label class="cc-radio-label">
                             <input type="radio" name="cc_bn_mode" value="pick">
                             <span><strong>Επιλογή από χάρτη</strong></span>
@@ -780,6 +813,15 @@ class CC_Order_Meta_Box {
                         <input type="hidden" name="locker_id" value="">
                         <input type="hidden" name="locker_name" value="">
                     </div>
+
+                    <?php if ( 'GR' === $delivery_country ) : ?>
+                    <label class="cc-checkbox-label">
+                        <input type="checkbox" name="at_station" value="1" <?php checked( CC_Station_Checkout::order_wants( $order ) ); ?>>
+                        <strong>🏪 Παραλαβή από κατάστημα</strong>
+                        <br>
+                        <small style="color: #666;">Ο παραλήπτης το παίρνει από το κατάστημα Courier Center που εξυπηρετεί τον ΤΚ του</small>
+                    </label>
+                    <?php endif; ?>
 
                     <?php $this->render_pickup_point_select( $order ); ?>
                     <button type="button" id="cc-create-voucher-btn" class="button button-primary" style="width: 100%; height: 36px;">
@@ -866,7 +908,8 @@ class CC_Order_Meta_Box {
         $name = isset( $_POST['locker_name'] )
             ? sanitize_text_field( html_entity_decode( wp_unslash( $_POST['locker_name'] ), ENT_QUOTES, 'UTF-8' ) )
             : '';
-        return array( 'id' => substr( $id, 0, 64 ), 'name' => $name );
+        $country = isset( $_POST['locker_country'] ) && 'CY' === $_POST['locker_country'] ? 'CY' : 'GR';
+        return array( 'id' => substr( $id, 0, 64 ), 'name' => $name, 'country' => $country );
     }
 
     /** Γράφει το locker στην παραγγελία όπως το checkout (pick mode)· το save() το κάνει ο caller. */
@@ -875,6 +918,7 @@ class CC_Order_Meta_Box {
         $order->update_meta_data( '_boxnow_locker_id', $locker['id'] );
         $order->update_meta_data( '_boxnow_locker_code', $locker['id'] );
         $order->update_meta_data( '_boxnow_locker_name', $locker['name'] );
+        $order->update_meta_data( '_boxnow_locker_country', $locker['country'] );
     }
 
     /**
@@ -965,6 +1009,7 @@ class CC_Order_Meta_Box {
                         || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto';
         $parcel_count = isset( $_POST['parcel_count'] ) ? intval( $_POST['parcel_count'] ) : 1;
         $parcel_count = max( 1, min( 99, $parcel_count ) );
+        $at_station   = isset( $_POST['at_station'] ) && $_POST['at_station'] === '1';
 
         // Validate return option
         $return_option = isset( $_POST['return_option'] ) ? sanitize_text_field( $_POST['return_option'] ) : 'none';
@@ -994,7 +1039,7 @@ class CC_Order_Meta_Box {
             wp_send_json_error( array( 'message' => $order_check->get_error_message() ) );
         }
 
-        $options_check = $builder->validate_options( $service_type, $boxnow ); // εξωτερικό: χωρίς BOX NOW / αυθημερόν
+        $options_check = $builder->validate_options( $service_type, $boxnow, $at_station );
         if ( is_wp_error( $options_check ) ) {
             wp_send_json_error( array( 'message' => $options_check->get_error_message() ) );
         }
@@ -1007,7 +1052,7 @@ class CC_Order_Meta_Box {
         }
 
         // Build the payload
-        $payload = $builder->build_payload( $service_type, $boxnow, $return_option );
+        $payload = $builder->build_payload( $service_type, $boxnow, $return_option, $at_station );
 
         $api    = new CC_API();
         $result = $api->create_shipment( $payload );
@@ -1051,6 +1096,7 @@ class CC_Order_Meta_Box {
         $order->update_meta_data( '_cc_tracking_number', $tracking_number );
         $order->update_meta_data( '_cc_service_type', $service_type );
         $order->update_meta_data( '_cc_boxnow', $boxnow ? '1' : '0' );
+        $order->update_meta_data( CC_Station_Checkout::META, $at_station ? '1' : '0' );
         $order->update_meta_data( '_cc_return_option', $return_option );
         $order->update_meta_data( '_cc_created_at', current_time( 'mysql' ) );
         $order->delete_meta_data( '_cc_picked_up_at' ); // νέο voucher: η παραλαβή μετράει ξανά
@@ -1119,7 +1165,7 @@ class CC_Order_Meta_Box {
             'same_day_5h' => 'Αυθημερόν 5h',
         );
         $service_label = $service_labels[ $service_type ] ?? 'Επόμενη Μέρα';
-        $boxnow_label  = $boxnow ? ' + BOX NOW' : '';
+        $boxnow_label  = ( $boxnow ? ' + BOX NOW' : '' ) . ( $at_station ? ' + Παραλαβή από κατάστημα' : '' );
 
         $return_labels = array(
             'none'      => '',
@@ -1240,6 +1286,7 @@ class CC_Order_Meta_Box {
 
         $service_type  = 'next_day';
         $return_option = 'none';
+        $at_station    = ! $boxnow && CC_Station_Checkout::order_wants( $order );
 
         $builder = new CC_Shipment_Builder( $order, array(), 1 );
 
@@ -1261,13 +1308,13 @@ class CC_Order_Meta_Box {
             return;
         }
 
-        $options_check = $builder->validate_options( $service_type, $boxnow );
+        $options_check = $builder->validate_options( $service_type, $boxnow, $at_station );
         if ( is_wp_error( $options_check ) ) {
             $order->add_order_note( '⚠️ Αυτόματη δημιουργία voucher παραλείφθηκε: ' . $options_check->get_error_message() );
             return;
         }
 
-        $payload = $builder->build_payload( $service_type, $boxnow, $return_option );
+        $payload = $builder->build_payload( $service_type, $boxnow, $return_option, $at_station );
 
         $api    = new CC_API();
         $result = $api->create_shipment( $payload );
@@ -1304,6 +1351,7 @@ class CC_Order_Meta_Box {
         $order->update_meta_data( '_cc_tracking_number', $tracking_number );
         $order->update_meta_data( '_cc_service_type', $service_type );
         $order->update_meta_data( '_cc_boxnow', $boxnow ? '1' : '0' );
+        $order->update_meta_data( CC_Station_Checkout::META, $at_station ? '1' : '0' );
         $order->update_meta_data( '_cc_return_option', $return_option );
         $order->update_meta_data( '_cc_created_at', current_time( 'mysql' ) );
         $order->delete_meta_data( '_cc_picked_up_at' ); // νέο voucher: η παραλαβή μετράει ξανά
@@ -1317,7 +1365,7 @@ class CC_Order_Meta_Box {
             '🤖 Αυτόματη δημιουργία voucher (κατάσταση → %s): %s | Υπηρεσία: Επόμενη Μέρα%s%s',
             $status_label,
             $voucher_number,
-            $boxnow ? ' + BOX NOW' : '',
+            $boxnow ? ' + BOX NOW' : ( $at_station ? ' + Παραλαβή από κατάστημα' : '' ),
             $builder->pickup_point_note()
         ) );
     }
@@ -1660,6 +1708,7 @@ class CC_Order_Meta_Box {
         $order->delete_meta_data( '_boxnow_locker_id' );
         $order->delete_meta_data( '_boxnow_locker_code' );
         $order->delete_meta_data( '_boxnow_locker_name' );
+        $order->delete_meta_data( '_boxnow_locker_country' );
         $order->save();
 
         $order->add_order_note( '↩️ Η επιλογή BOX NOW αφαιρέθηκε από τον merchant. Η παραγγελία θα αποσταλεί ως κανονική αποστολή.' );

@@ -91,6 +91,7 @@ class Courier_Center_WooCommerce {
         require_once CC_WC_PLUGIN_DIR . 'includes/class-cc-pdf-scaler.php';
         require_once CC_WC_PLUGIN_DIR . 'includes/class-cc-email-integration.php';
         require_once CC_WC_PLUGIN_DIR . 'includes/class-cc-boxnow-checkout.php';
+        require_once CC_WC_PLUGIN_DIR . 'includes/class-cc-station-checkout.php';
         require_once CC_WC_PLUGIN_DIR . 'admin/class-cc-settings.php';
         require_once CC_WC_PLUGIN_DIR . 'admin/class-cc-order-meta-box.php';
         require_once CC_WC_PLUGIN_DIR . 'admin/class-cc-bulk-actions.php';
@@ -130,6 +131,7 @@ class Courier_Center_WooCommerce {
         $this->bug_report = new CC_Bug_Report();
         $this->docs_page = new CC_Docs_Page();
         new CC_BoxNow_Checkout();
+        new CC_Station_Checkout();
         new CC_Returns_Settings();
         new CC_Returns_Account(); // My Account: αίτημα επιστροφής (τρέχει και στο frontend)
         $this->returns_admin = new CC_Returns_Admin(); // Επιστροφές: σελίδα αιτημάτων + meta box παραγγελίας

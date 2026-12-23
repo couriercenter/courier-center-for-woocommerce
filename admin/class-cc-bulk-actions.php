@@ -106,11 +106,15 @@ class CC_Bulk_Actions {
                     echo '<span style="color:#999;">—</span>';
                 } elseif ( CC_BoxNow_Checkout::order_is_boxnow( $order ) ) {
                     echo '<span class="cc-col-badge cc-col-pending" title="Χωρίς voucher ακόμα">📦 BOX NOW</span>';
+                } elseif ( CC_Station_Checkout::order_wants( $order ) ) {
+                    echo '<span class="cc-col-badge cc-col-pending" title="Χωρίς voucher ακόμα">🏪 Κατάστημα</span>';
                 } else {
                     echo '<span class="cc-col-badge cc-col-pending" title="Χωρίς voucher ακόμα">🚚 Κανονική</span>';
                 }
             } elseif ( $is_boxnow ) {
                 echo '<span class="cc-col-badge cc-col-boxnow">📦 BOX NOW</span>';
+            } elseif ( CC_Station_Checkout::order_wants( $order ) ) {
+                echo '<span class="cc-col-badge cc-col-normal">🏪 Κατάστημα</span>';
             } else {
                 echo '<span class="cc-col-badge cc-col-normal">🚚 Κανονική</span>';
             }
@@ -561,9 +565,10 @@ class CC_Bulk_Actions {
             CC_BoxNow_Checkout::apply_forced( $order ); // κλειδωμένο BOX NOW χωρίς επιλογή → αυτόματη εύρεση (1.6.3)
             $is_boxnow_order = ! empty( $order->get_meta( '_boxnow_locker_id' ) )
                                || $order->get_meta( '_boxnow_delivery_mode' ) === 'auto';
-            $check = $builder->validate_options( 'next_day', $is_boxnow_order );
+            $at_station = ! $is_boxnow_order && CC_Station_Checkout::order_wants( $order );
+            $check = $builder->validate_options( 'next_day', $is_boxnow_order, $at_station );
             if ( is_wp_error( $check ) ) { $failed++; $errors[] = "#$order_id: " . $check->get_error_message(); continue; }
-            $payload = $builder->build_payload( 'next_day', $is_boxnow_order );
+            $payload = $builder->build_payload( 'next_day', $is_boxnow_order, 'none', $at_station );
             $result  = $api->create_shipment( $payload );
 
             if ( is_wp_error( $result ) ) {
@@ -596,6 +601,7 @@ class CC_Bulk_Actions {
             $order->update_meta_data( '_cc_tracking_number', $tracking_number );
             $order->update_meta_data( '_cc_service_type', 'next_day' );
             $order->update_meta_data( '_cc_boxnow', $is_boxnow_order ? '1' : '0' );
+            $order->update_meta_data( CC_Station_Checkout::META, $at_station ? '1' : '0' );
             $order->update_meta_data( '_cc_created_at', current_time( 'mysql' ) );
             $order->delete_meta_data( '_cc_picked_up_at' ); // νέο voucher: η παραλαβή μετράει ξανά
 
@@ -606,7 +612,7 @@ class CC_Bulk_Actions {
 
             $order->save();
 
-            $order->add_order_note( '✅ CC voucher (Bulk): ' . $voucher_number . ' | Επόμενη Μέρα' . $builder->pickup_point_note() );
+            $order->add_order_note( '✅ CC voucher (Bulk): ' . $voucher_number . ' | Επόμενη Μέρα' . ( $at_station ? ' + Παραλαβή από κατάστημα' : '' ) . $builder->pickup_point_note() );
             $success++;
             usleep( 100000 ); // 100ms αντί 300ms για αποφυγή timeout
         }

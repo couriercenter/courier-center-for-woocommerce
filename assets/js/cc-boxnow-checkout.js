@@ -13,6 +13,8 @@
     var toggleLocked       = false; // true όταν το BOX NOW είναι κλειδωμένο (default selection)
     var programmaticToggle = false; // guard: τα προγραμματιστικά change δεν μετράνε ως ενέργεια χρήστη
     var lockedNoticeTimer  = null;
+    var countries = ( typeof ccBoxNow !== 'undefined' && Array.isArray( ccBoxNow.countries ) ) ? ccBoxNow.countries : [ 'GR' ];
+    var mapCountry = null; // χώρα του χάρτη· Κύπρος = άλλος χάρτης, χωρίς «Αυτόματη εύρεση»
 
     // Ορισμός config ΠΡΙΝ φορτώσει το SDK
     window._bn_map_widget_config = {
@@ -22,6 +24,7 @@
             $( '#cc_boxnow_locker_id'   ).val( selected.boxnowLockerId || '' );
             $( '#cc_boxnow_locker_code' ).val( selected.boxnowLockerId || '' );
             $( '#cc_boxnow_locker_name' ).val( selected.boxnowLockerAddressLine1 || '' );
+            $( '#cc_boxnow_locker_country' ).val( mapCountry || 'GR' );
             $( '#cc-boxnow-selected-name' ).text( selected.boxnowLockerAddressLine1 || '' );
             closeModal();
             $( '#cc-boxnow-selected-info' ).addClass( 'cc-visible' );
@@ -40,6 +43,7 @@
             locker_id     : $( '#cc_boxnow_locker_id' ).val(),
             locker_code   : $( '#cc_boxnow_locker_code' ).val(),
             locker_name   : $( '#cc_boxnow_locker_name' ).val(),
+            locker_country: $( '#cc_boxnow_locker_country' ).val(),
         } );
     }
 
@@ -67,7 +71,9 @@
         if ( ! $( '#cc-boxnow-sdk-error' ).length ) {
             $( '#cc-boxnow-options' ).prepend(
                 '<p id="cc-boxnow-sdk-error" class="cc-boxnow-sdk-error">' +
-                'Ο χάρτης δεν είναι διαθέσιμος αυτή τη στιγμή. Δοκίμασε την αυτόματη εύρεση.' +
+                ( mapCountry === 'CY'
+                    ? 'Ο χάρτης δεν είναι διαθέσιμος αυτή τη στιγμή. Δοκίμασε ξανά σε λίγο.'
+                    : 'Ο χάρτης δεν είναι διαθέσιμος αυτή τη στιγμή. Δοκίμασε την αυτόματη εύρεση.' ) +
                 '</p>'
             );
         }
@@ -120,7 +126,7 @@
         sdkLoaded = true;
 
         var s   = document.createElement( 'script' );
-        s.src   = 'https://widget-cdn.boxnow.gr/map-widget/client/v5.js';
+        s.src   = 'https://widget-cdn.boxnow.' + ( mapCountry === 'CY' ? 'cy' : 'gr' ) + '/map-widget/client/v5.js';
         s.async = false;
         s.onload = function () {
             $( '#cc-boxnow-sdk-error' ).remove();
@@ -135,7 +141,7 @@
 
     // Ανοίγει το modal με φρέσκο χάρτη
     function openPickModal() {
-        $( 'script[src*="widget-cdn.boxnow.gr"]' ).remove();
+        $( 'script[src*="widget-cdn.boxnow."]' ).remove();
         sdkLoaded = false;
         mapInited = true;
 
@@ -151,13 +157,14 @@
     function resetBoxNowOptions() {
         closeModal();
         freshMapContainer();
-        $( 'script[src*="widget-cdn.boxnow.gr"]' ).remove();
+        $( 'script[src*="widget-cdn.boxnow."]' ).remove();
         sdkLoaded = false;
         mapInited = false;
 
         $( '#cc_boxnow_locker_id' ).val( '' );
         $( '#cc_boxnow_locker_code' ).val( '' );
         $( '#cc_boxnow_locker_name' ).val( '' );
+        $( '#cc_boxnow_locker_country' ).val( '' );
         $( '#cc_boxnow_delivery_mode' ).val( '' );
         $( '#cc-boxnow-auto-confirm' ).removeClass( 'cc-visible' );
         $( '#cc-boxnow-selected-info' ).removeClass( 'cc-visible' );
@@ -206,7 +213,7 @@
         return ids;
     }
 
-    // Χώρα παράδοσης (1.6.4): το BOX NOW (ελληνικός χάρτης/lockers) μόνο για Ελλάδα. Κενό = άγνωστη ακόμα → Ελλάδα.
+    // Χώρα παράδοσης: το BOX NOW μόνο για τις χώρες των ρυθμίσεων. Κενό = άγνωστη ακόμα → Ελλάδα.
     function getDestinationCountry() {
         var country = '';
         if ( isBlockCheckout ) {
@@ -225,11 +232,26 @@
         return String( country || 'GR' ).toUpperCase();
     }
 
+    // Άλλαξε η χώρα παράδοσης: άλλος χάρτης, άρα το locker που διάλεξε ο πελάτης δεν ισχύει πια
+    function applyCountry( country ) {
+        $( '#cc-boxnow-auto-btn' ).toggle( country !== 'CY' );
+        if ( country === mapCountry ) return;
+        var hadChoice = mapCountry !== null && $( '#cc_boxnow_delivery_mode' ).val();
+        mapCountry = country;
+        if ( hadChoice ) {
+            resetBoxNowOptions();
+            syncSession();
+        }
+    }
+
     function updateBoxNowVisibility() {
         if ( ! allowedShippingIds.length ) return;
 
         var selectedIds = isBlockCheckout ? getBlockSelectedInstanceIds() : getClassicSelectedInstanceIds();
-        var match = getDestinationCountry() === 'GR' && selectedIds.some( function ( id ) {
+        var country     = getDestinationCountry();
+        var offered     = countries.indexOf( country ) !== -1;
+        if ( offered ) applyCountry( country );
+        var match = offered && selectedIds.some( function ( id ) {
             return allowedShippingIds.indexOf( id ) !== -1;
         } );
 
@@ -351,7 +373,9 @@
                 if ( ! mode ) {
                     e.preventDefault();
                     e.stopImmediatePropagation();
-                    showValidationError( 'Επέλεξες BOX NOW αλλά δεν ολοκλήρωσες την επιλογή. Διάλεξε <strong>Αυτόματη εύρεση</strong> ή <strong>Επιλογή από χάρτη</strong>, ή αποεπέλεξε το BOX NOW για να συνεχίσεις.' );
+                    showValidationError( mapCountry === 'CY'
+                        ? 'Επέλεξες BOX NOW αλλά δεν διάλεξες Locker. Πάτα <strong>Επιλογή από χάρτη</strong>, ή αποεπέλεξε το BOX NOW για να συνεχίσεις.'
+                        : 'Επέλεξες BOX NOW αλλά δεν ολοκλήρωσες την επιλογή. Διάλεξε <strong>Αυτόματη εύρεση</strong> ή <strong>Επιλογή από χάρτη</strong>, ή αποεπέλεξε το BOX NOW για να συνεχίσεις.' );
                     return false;
                 }
                 if ( mode === 'pick' && ! $( '#cc_boxnow_locker_id' ).val() ) {

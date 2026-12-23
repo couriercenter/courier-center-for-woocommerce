@@ -365,6 +365,41 @@ class CC_Settings {
             array( 'label_for' => 'cc_wc_boxnow_default_selected' )
         );
 
+        register_setting( 'cc_wc_settings', 'cc_wc_boxnow_cyprus', array(
+            'type'              => 'string',
+            'sanitize_callback' => 'sanitize_text_field',
+            'default'           => '0',
+        ) );
+        add_settings_field(
+            'cc_wc_boxnow_cyprus',
+            __( 'BOX NOW Κύπρου', 'courier-center-woocommerce' ),
+            array( $this, 'boxnow_cyprus_field_callback' ),
+            'courier-center',
+            'cc_wc_boxnow_section',
+            array( 'label_for' => 'cc_wc_boxnow_cyprus' )
+        );
+
+        // ── Παραλαβή από κατάστημα (checkout) ─────────────────────────────────
+        add_settings_section(
+            'cc_wc_station_section',
+            __( '🏪 Παραλαβή από κατάστημα (Checkout)', 'courier-center-woocommerce' ),
+            array( $this, 'station_section_callback' ),
+            'courier-center'
+        );
+        register_setting( 'cc_wc_settings', CC_Station_Checkout::OPTION, array(
+            'type'              => 'string',
+            'sanitize_callback' => 'sanitize_text_field',
+            'default'           => '0',
+        ) );
+        add_settings_field(
+            CC_Station_Checkout::OPTION,
+            __( 'Επιλογή από τον πελάτη', 'courier-center-woocommerce' ),
+            array( $this, 'station_checkout_field_callback' ),
+            'courier-center',
+            'cc_wc_station_section',
+            array( 'label_for' => CC_Station_Checkout::OPTION )
+        );
+
         // ── Auto-create voucher section ───────────────────────────────────────
         add_settings_section(
             'cc_wc_auto_create_section',
@@ -1366,6 +1401,34 @@ class CC_Settings {
         );
     }
 
+    public function boxnow_cyprus_field_callback( $args ) {
+        $value = get_option( $args['label_for'], '0' );
+        printf(
+            '<label><input type="checkbox" id="%s" name="%s" value="1" %s> %s</label>',
+            esc_attr( $args['label_for'] ),
+            esc_attr( $args['label_for'] ),
+            checked( $value, '1', false ),
+            esc_html__( 'Εμφάνιση του BOX NOW και σε πελάτες με παράδοση στην Κύπρο. Διαλέγουν locker από τον χάρτη και χρειάζεται κυπριακό κινητό.', 'courier-center-woocommerce' )
+        );
+    }
+
+    // ── Παραλαβή από κατάστημα callbacks ──────────────────────────────────────
+
+    public function station_section_callback() {
+        echo '<p>' . esc_html__( 'Ο παραλήπτης παίρνει το δέμα από το κατάστημα Courier Center που εξυπηρετεί τον ΤΚ του. Εσείς μπορείτε να το επιλέξετε πάντα, στη δημιουργία του voucher.', 'courier-center-woocommerce' ) . '</p>';
+    }
+
+    public function station_checkout_field_callback( $args ) {
+        $value = get_option( $args['label_for'], '0' );
+        printf(
+            '<label><input type="checkbox" id="%s" name="%s" value="1" %s> %s</label>',
+            esc_attr( $args['label_for'] ),
+            esc_attr( $args['label_for'] ),
+            checked( $value, '1', false ),
+            esc_html__( 'Να μπορεί και ο πελάτης να επιλέξει στο checkout «Παραλαβή από κατάστημα Courier Center» (μόνο για παράδοση στην Ελλάδα)', 'courier-center-woocommerce' )
+        );
+    }
+
     // ── Διαχειρίσιμες μέθοδοι αποστολής callbacks ─────────────────────────────
 
     public function handled_section_callback() {
@@ -1590,6 +1653,8 @@ class CC_Settings {
             'cc_wc_boxnow_enabled',
             'cc_wc_boxnow_shipping_methods',
             'cc_wc_boxnow_default_selected',
+            'cc_wc_boxnow_cyprus',
+            CC_Station_Checkout::OPTION,
             'cc_wc_auto_create_enabled',
             'cc_wc_auto_create_status',
             'cc_wc_pickup_status',

@@ -50,7 +50,32 @@ class CC_BoxNow_Checkout {
             'isBlockCheckout'            => $this->is_block_checkout() ? '1' : '0',
             'allowedShippingInstanceIds' => array_map( 'strval', (array) get_option( 'cc_wc_boxnow_shipping_methods', array() ) ),
             'defaultSelected'            => get_option( 'cc_wc_boxnow_default_selected', '0' ),
+            'countries'                  => self::checkout_countries(),
         ) );
+    }
+
+    /** Χώρες όπου το checkout προσφέρει BOX NOW: Ελλάδα, και Κύπρος αν την άνοιξε ο έμπορος. */
+    public static function checkout_countries() {
+        return get_option( 'cc_wc_boxnow_cyprus', '0' ) === '1' ? array( 'GR', 'CY' ) : array( 'GR' );
+    }
+
+    private static function offered_in( $country ) {
+        return in_array( (string) $country, self::checkout_countries(), true );
+    }
+
+    /**
+     * Έλεγχος της επιλογής του πελάτη σε παράδοση Κύπρου.
+     *
+     * @return string Μήνυμα λάθους ή ''
+     */
+    private static function cyprus_error( $delivery_mode, $locker_id, $phone ) {
+        if ( 'pick' !== $delivery_mode || '' === (string) $locker_id ) {
+            return __( 'Για BOX NOW στην Κύπρο διαλέξτε locker από τον χάρτη.', 'courier-center-woocommerce' );
+        }
+        if ( '' === CC_Shipment_Builder::cyprus_mobile( $phone ) ) {
+            return __( 'Για BOX NOW στην Κύπρο χρειάζεται κυπριακό κινητό τηλέφωνο (π.χ. 99123456).', 'courier-center-woocommerce' );
+        }
+        return '';
     }
 
     public function render_widget_html_div() {
@@ -89,6 +114,7 @@ class CC_BoxNow_Checkout {
             <input type="hidden" id="cc_boxnow_locker_id"     name="cc_boxnow_locker_id"     value="">
             <input type="hidden" id="cc_boxnow_locker_code"   name="cc_boxnow_locker_code"   value="">
             <input type="hidden" id="cc_boxnow_locker_name"   name="cc_boxnow_locker_name"   value="">
+            <input type="hidden" id="cc_boxnow_locker_country" name="cc_boxnow_locker_country" value="">
             <input type="hidden" id="cc_boxnow_delivery_mode" name="cc_boxnow_delivery_mode" value="">
 
             <!-- Toggle -->
@@ -181,6 +207,7 @@ class CC_BoxNow_Checkout {
             'locker_id'     => isset( $_POST['locker_id'] )     ? sanitize_text_field( wp_unslash( $_POST['locker_id'] ) )     : '',
             'locker_code'   => isset( $_POST['locker_code'] )   ? sanitize_text_field( wp_unslash( $_POST['locker_code'] ) )   : '',
             'locker_name'   => isset( $_POST['locker_name'] )   ? sanitize_text_field( wp_unslash( $_POST['locker_name'] ) )   : '',
+            'locker_country' => isset( $_POST['locker_country'] ) ? sanitize_text_field( wp_unslash( $_POST['locker_country'] ) ) : '',
         ) );
 
         wp_send_json_success();
@@ -189,9 +216,13 @@ class CC_BoxNow_Checkout {
     public function save_locker_meta_blocks( $order, $request ) {
         if ( ! WC()->session ) return;
         $data = WC()->session->get( 'cc_boxnow_selection' );
-        if ( empty( $data ) || empty( $data['selected'] ) ) return;
-        // Αποστολή εξωτερικού: το BOX NOW δεν προσφέρεται (η JS το κρύβει· εδώ για σιγουριά)
-        if ( 'GR' !== CC_Shipment_Builder::destination_country( $order ) ) {
+        if ( empty( $data ) ) return;
+        $country = CC_Shipment_Builder::destination_country( $order );
+        // Ξετσεκαρισμένο ή χώρα χωρίς BOX NOW: καθαρίζει ό,τι έμεινε στο ίδιο order από προηγούμενη προσπάθεια πληρωμής
+        if ( empty( $data['selected'] ) || ! self::offered_in( $country ) ) {
+            foreach ( array( '_boxnow_delivery_mode', '_boxnow_locker_id', '_boxnow_locker_code', '_boxnow_locker_name', '_boxnow_locker_country' ) as $key ) {
+                $order->delete_meta_data( $key );
+            }
             WC()->session->set( 'cc_boxnow_selection', null );
             return;
         }
@@ -220,12 +251,27 @@ class CC_BoxNow_Checkout {
             return;
         }
 
+        $locker_country = ( $data['locker_country'] ?? '' ) ?: 'GR';
+        $error          = '';
+        if ( ! empty( $data['locker_id'] ) && $locker_country !== $country ) {
+            $error = __( 'Το BOX NOW locker δεν είναι στη χώρα παράδοσης. Διαλέξτε ξανά locker από τον χάρτη.', 'courier-center-woocommerce' );
+        } elseif ( 'CY' === $country ) {
+            $error = self::cyprus_error( $data['delivery_mode'], $data['locker_id'], $order->get_shipping_phone() ?: $order->get_billing_phone() );
+        }
+        if ( '' !== $error ) {
+            if ( $can_throw ) {
+                throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException( 'cc_boxnow_invalid', $error, 400 );
+            }
+            return;
+        }
+
         $order->update_meta_data( '_boxnow_delivery_mode', $data['delivery_mode'] );
 
         if ( ! empty( $data['locker_id'] ) ) {
             $order->update_meta_data( '_boxnow_locker_id',   $data['locker_id'] );
             $order->update_meta_data( '_boxnow_locker_code', $data['locker_code'] ?: $data['locker_id'] );
             $order->update_meta_data( '_boxnow_locker_name', $data['locker_name'] );
+            $order->update_meta_data( '_boxnow_locker_country', $locker_country );
         }
 
         WC()->session->set( 'cc_boxnow_selection', null );
@@ -240,7 +286,8 @@ class CC_BoxNow_Checkout {
 
     public function validate_locker_selection() {
         if ( empty( $_POST['cc_boxnow_selected'] ) ) return;
-        if ( 'GR' !== $this->posted_country() ) return; // εξωτερικό: το BOX NOW αγνοείται (save_locker_meta)
+        $country = $this->posted_country();
+        if ( ! self::offered_in( $country ) ) return; // χώρα χωρίς BOX NOW: αγνοείται (save_locker_meta)
 
         if ( ! isset( $_POST['_cc_boxnow_nonce'] ) ||
              ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_cc_boxnow_nonce'] ) ), 'cc_boxnow_locker_nonce' ) ) {
@@ -257,7 +304,27 @@ class CC_BoxNow_Checkout {
 
         if ( $delivery_mode === 'pick' && empty( $_POST['cc_boxnow_locker_id'] ) ) {
             wc_add_notice( __( 'Παρακαλώ επιλέξτε locker BOX NOW από τον χάρτη.', 'courier-center-woocommerce' ), 'error' );
+            return;
         }
+
+        $locker_id = isset( $_POST['cc_boxnow_locker_id'] ) ? sanitize_text_field( wp_unslash( $_POST['cc_boxnow_locker_id'] ) ) : '';
+        if ( '' !== $locker_id && $this->posted_locker_country() !== $country ) {
+            wc_add_notice( __( 'Το BOX NOW locker δεν είναι στη χώρα παράδοσης. Διαλέξτε ξανά locker από τον χάρτη.', 'courier-center-woocommerce' ), 'error' );
+            return;
+        }
+        if ( 'CY' === $country ) {
+            $phone = ! empty( $_POST['ship_to_different_address'] ) && ! empty( $_POST['shipping_phone'] ) ? $_POST['shipping_phone'] : ( $_POST['billing_phone'] ?? '' );
+            $error = self::cyprus_error( $delivery_mode, $locker_id, sanitize_text_field( wp_unslash( $phone ) ) );
+            if ( '' !== $error ) {
+                wc_add_notice( $error, 'error' );
+            }
+        }
+    }
+
+    /** Η χώρα του χάρτη από τον οποίο διάλεξε locker ο πελάτης (κενό = Ελλάδα, π.χ. cached JS). */
+    private function posted_locker_country() {
+        $country = isset( $_POST['cc_boxnow_locker_country'] ) ? sanitize_text_field( wp_unslash( $_POST['cc_boxnow_locker_country'] ) ) : '';
+        return '' !== $country ? $country : 'GR';
     }
 
     public function save_locker_meta( $order_id ) {
@@ -270,7 +337,7 @@ class CC_BoxNow_Checkout {
 
         $order = wc_get_order( $order_id );
         if ( ! $order ) return;
-        if ( 'GR' !== CC_Shipment_Builder::destination_country( $order ) ) return; // BOX NOW μόνο Ελλάδα (1.6.4)
+        if ( ! self::offered_in( CC_Shipment_Builder::destination_country( $order ) ) ) return;
 
         $order->update_meta_data( '_boxnow_delivery_mode', $delivery_mode );
 
@@ -278,6 +345,7 @@ class CC_BoxNow_Checkout {
             $order->update_meta_data( '_boxnow_locker_id',   $locker_id );
             $order->update_meta_data( '_boxnow_locker_code', $locker_code ?: $locker_id );
             $order->update_meta_data( '_boxnow_locker_name', $locker_name );
+            $order->update_meta_data( '_boxnow_locker_country', $this->posted_locker_country() );
         }
 
         $order->save();
@@ -294,7 +362,7 @@ class CC_BoxNow_Checkout {
              || get_option( 'cc_wc_boxnow_enabled', '0' ) !== '1'
              || get_option( 'cc_wc_boxnow_default_selected', '0' ) !== '1'
              || $order->get_meta( '_boxnow_delivery_mode' ) === 'none'
-             || 'GR' !== CC_Shipment_Builder::destination_country( $order ) ) { // BOX NOW μόνο Ελλάδα (1.6.4)
+             || ! self::offered_in( CC_Shipment_Builder::destination_country( $order ) ) ) {
             return false;
         }
         $methods = array_map( 'absint', (array) get_option( 'cc_wc_boxnow_shipping_methods', array() ) );
