@@ -185,6 +185,9 @@ tr.cc-boxnow-addon-row td,
     color: #222 !important;
 }
 
+/* Κύπρος: χωρίς «Αυτόματη εύρεση» */
+.cc-boxnow-mode-btn.cc-boxnow-btn-hidden { display: none !important; }
+
 .cc-boxnow-mode-btn:hover {
     border-color: #5DC122 !important;
     background: #f7fdf2 !important;

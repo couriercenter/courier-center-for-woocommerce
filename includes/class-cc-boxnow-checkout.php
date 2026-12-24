@@ -233,7 +233,7 @@ class CC_BoxNow_Checkout {
             if ( $can_throw ) {
                 throw new \Automattic\WooCommerce\StoreApi\Exceptions\RouteException(
                     'cc_boxnow_no_mode',
-                    __( 'Επιλέξατε παράδοση BOX NOW αλλά δεν ολοκληρώσατε την επιλογή. Διαλέξτε "Αυτόματη εύρεση" ή "Επιλογή από χάρτη", ή αποεπιλέξτε το BOX NOW για να συνεχίσετε.', 'courier-center-woocommerce' ),
+                    'CY' === $country ? self::cyprus_error( '', '', '' ) : __( 'Επιλέξατε παράδοση BOX NOW αλλά δεν ολοκληρώσατε την επιλογή. Διαλέξτε "Αυτόματη εύρεση" ή "Επιλογή από χάρτη", ή αποεπιλέξτε το BOX NOW για να συνεχίσετε.', 'courier-center-woocommerce' ),
                     400
                 );
             }
@@ -298,7 +298,7 @@ class CC_BoxNow_Checkout {
         $delivery_mode = isset( $_POST['cc_boxnow_delivery_mode'] ) ? sanitize_text_field( wp_unslash( $_POST['cc_boxnow_delivery_mode'] ) ) : '';
 
         if ( empty( $delivery_mode ) ) {
-            wc_add_notice( __( 'Παρακαλώ επιλέξτε τρόπο παράδοσης BOX NOW.', 'courier-center-woocommerce' ), 'error' );
+            wc_add_notice( 'CY' === $country ? self::cyprus_error( '', '', '' ) : __( 'Παρακαλώ επιλέξτε τρόπο παράδοσης BOX NOW.', 'courier-center-woocommerce' ), 'error' );
             return;
         }
 

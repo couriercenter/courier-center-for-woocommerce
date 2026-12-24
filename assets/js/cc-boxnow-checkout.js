@@ -234,7 +234,7 @@
 
     // Άλλαξε η χώρα παράδοσης: άλλος χάρτης, άρα το locker που διάλεξε ο πελάτης δεν ισχύει πια
     function applyCountry( country ) {
-        $( '#cc-boxnow-auto-btn' ).toggle( country !== 'CY' );
+        $( '#cc-boxnow-auto-btn' ).toggleClass( 'cc-boxnow-btn-hidden', country === 'CY' );
         if ( country === mapCountry ) return;
         var hadChoice = mapCountry !== null && $( '#cc_boxnow_delivery_mode' ).val();
         mapCountry = country;
